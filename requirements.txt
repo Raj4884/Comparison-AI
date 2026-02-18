@@ -5,7 +5,7 @@ openai
 anthropic
 google-generativeai
 faiss-cpu
-sentence-transformers
+fastembed
 python-dotenv
 numpy
 tiktoken

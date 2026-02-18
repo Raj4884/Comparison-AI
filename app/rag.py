@@ -1,15 +1,19 @@
 import faiss
 import numpy as np
-from sentence_transformers import SentenceTransformer
+from fastembed import TextEmbedding
 from typing import List, Dict
+from functools import lru_cache
 
 class RAGEngine:
     """
-    Retrieval-Augmented Generation layer for evaluation standards.
+    Optimized Retrieval-Augmented Generation layer for evaluation standards.
+    Uses FastEmbed (ONNX) and LRU cache for ultra-low latency.
     """
     def __init__(self):
-        self.model = SentenceTransformer('all-MiniLM-L6-v2')
-        self.dimension = 384  # Dimension of MiniLM-L6-v2
+        # fastembed is significantly faster than sentence-transformers on CPU
+        # Model: BAAI/bge-small-en-v1.5 is small, fast, and high-performance
+        self.model = TextEmbedding(model_name="BAAI/bge-small-en-v1.5")
+        self.dimension = 384 
         self.index = faiss.IndexFlatL2(self.dimension)
         self.documents = []
         
@@ -25,16 +29,27 @@ class RAGEngine:
         ]
         
         texts = [s["text"] for s in standards]
-        embeddings = self.model.encode(texts)
+        # fastembed model.embed returns a generator
+        embeddings = list(self.model.embed(texts))
         self.index.add(np.array(embeddings).astype('float32'))
         self.documents.extend(standards)
+
+    @lru_cache(maxsize=128)
+    def _get_query_embedding(self, query: str) -> np.ndarray:
+        """Cached embedding generation for repeated queries."""
+        # result is a generator, take first element
+        embedding = list(self.model.embed([query]))[0]
+        return np.array(embedding).astype('float32')
 
     def retrieve(self, query: str, top_k: int = 2) -> List[str]:
         """
         Retrieves relevant evaluation standards based on the query.
         """
-        query_vector = self.model.encode([query])
-        _, indices = self.index.search(np.array(query_vector).astype('float32'), top_k)
+        # Get embedding (cached if query repeated)
+        query_vector = self._get_query_embedding(query).reshape(1, -1)
+        
+        # Search index
+        _, indices = self.index.search(query_vector, top_k)
         
         results = []
         for idx in indices[0]:
